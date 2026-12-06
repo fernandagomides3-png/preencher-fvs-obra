@@ -202,7 +202,8 @@ export class ClaudeInterpretador implements Interpretador {
 
   constructor() {
     // Pior caso: 2 tentativas × 120 s = 240 s, dentro do maxDuration (300 s) da rota de mensagens.
-    this.client = new Anthropic({ timeout: 120_000, maxRetries: 1 });
+    const apiKey = chaveIa();
+    this.client = new Anthropic({ ...(apiKey ? { apiKey } : {}), timeout: 120_000, maxRetries: 1 });
     this.model = process.env.ANTHROPIC_MODEL || "claude-opus-5-5";
   }
 
@@ -224,8 +225,15 @@ export class ClaudeInterpretador implements Interpretador {
       return schema.parse(parsed);
     } catch (err) {
       if (err instanceof IaIndisponivelError) throw err;
-      if (err instanceof Anthropic.AuthenticationError)
-        throw new IaIndisponivelError("Credencial da API de IA inválida. Verifique ANTHROPIC_API_KEY.");
+      if (err instanceof Anthropic.AuthenticationError) {
+        const k = chaveIa() ?? "";
+        const dica = !k.startsWith("sk-ant-")
+          ? "o valor cadastrado não começa com \"sk-ant-\" — não parece uma chave da API da Anthropic"
+          : k.length < 90
+            ? "o valor cadastrado parece incompleto — copie a chave inteira"
+            : "a Anthropic recusou a chave — confira se ela está ativa em console.anthropic.com (API Keys)";
+        throw new IaIndisponivelError(`Credencial da API de IA inválida: ${dica}. Corrija ANTHROPIC_API_KEY na Vercel e faça Redeploy.`);
+      }
       if (err instanceof Anthropic.RateLimitError) throw new IaIndisponivelError("Limite de uso da IA atingido. Tente em instantes.");
       if (err instanceof Anthropic.APIError) throw new IaIndisponivelError(`Erro na API de IA (${err.status ?? "rede"}).`);
       if (err instanceof z.ZodError) throw new IaIndisponivelError("A IA retornou dados fora do formato esperado.");
@@ -240,6 +248,18 @@ export class ClaudeInterpretador implements Interpretador {
   interpretar(e: EntradaInterpretacao) {
     return this.chamar(SISTEMA_INTERPRETACAO, montarEntradaInterpretacao(e), InterpretacaoSchema);
   }
+}
+
+/**
+ * Lê ANTHROPIC_API_KEY tolerando erros comuns de cadastro: espaços/quebras de linha, aspas
+ * e o próprio nome da variável colado junto ("ANTHROPIC_API_KEY=sk-ant-...").
+ */
+export function chaveIa(): string | undefined {
+  let k = process.env.ANTHROPIC_API_KEY;
+  if (!k) return undefined;
+  const semAspas = (s: string) => s.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+  k = semAspas(semAspas(k).replace(/^ANTHROPIC_API_KEY\s*=\s*/i, "")).replace(/\s+/g, "");
+  return k || undefined;
 }
 
 export function iaConfigurada(): boolean {

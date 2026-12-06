@@ -120,17 +120,42 @@ export async function criarConversa(
     return conversa.id;
   }
 
+  await salvarMensagem(db, conversa.id, "assistant", textoSaudacao(obra.nome, servicos, servico, apt, responsavel));
+  return conversa.id;
+}
+
+/** Mensagem de abertura: diz o que já foi informado e pede apenas o que falta. */
+function textoSaudacao(
+  obraNome: string,
+  servicos: { descricao: string }[],
+  servico: { descricao: string } | undefined,
+  apt: { numero: string } | undefined,
+  responsavel: string | null,
+): string {
   const faltam: string[] = [];
   if (!servico) faltam.push(`qual serviço deseja verificar (${servicos.map((x) => x.descricao).join(" ou ")})`);
   if (!apt) faltam.push("em qual apartamento será feita a inspeção");
   if (!responsavel) faltam.push("o nome do responsável pelo preenchimento");
-  await salvarMensagem(
-    db,
-    conversa.id,
-    "assistant",
-    `Olá! Vou ajudar a preencher a FVS da ${obra.nome}. Para começar, me informe ${listar(faltam)}.`,
-  );
-  return conversa.id;
+  const ja = [servico && `serviço: ${servico.descricao}`, apt && `apartamento ${apt.numero}`].filter(Boolean);
+  const contexto = ja.length ? ` (${ja.join(", ")})` : "";
+  return `Olá! Vou ajudar a preencher a FVS da ${obraNome}${contexto}. Para começar, me informe ${listar(faltam)}. Pode digitar ou falar tudo em uma única mensagem.`;
+}
+
+/**
+ * Saudação exibida ao abrir o chat, antes de a conversa existir no banco. A conversa só é criada
+ * na primeira mensagem do usuário, para que simples visitas à página não gerem registros vazios.
+ */
+export async function saudacaoInicial(db: DB, args: { servicoId?: number | null; apartamentoId?: number | null }) {
+  const obra = await obraPadrao(db);
+  const servicos = await servicosDaObra(db, obra.id);
+  const apts = await apartamentosDaObra(db, obra.id);
+  const servico = args.servicoId ? servicos.find((x) => x.id === args.servicoId) : undefined;
+  const apt = args.apartamentoId ? apts.find((x) => x.id === args.apartamentoId) : undefined;
+  return {
+    texto: textoSaudacao(obra.nome, servicos, servico, apt, null),
+    servico: servico ? { id: servico.id, codigo: servico.codigo, descricao: servico.descricao } : null,
+    apartamento: apt ? { id: apt.id, numero: apt.numero } : null,
+  };
 }
 
 function listar(itens: string[]): string {

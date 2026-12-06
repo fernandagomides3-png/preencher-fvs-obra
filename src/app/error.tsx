@@ -21,7 +21,7 @@ export default function ErroPagina({ error, retry }: { error: unknown; retry: ()
         <button className="btn primario" type="button" onClick={() => retry()}>
           Tentar novamente
         </button>
-        <Link className="btn" href="/">
+        <Link className="btn" href="/painel">
           Ir para o painel
         </Link>
       </div>

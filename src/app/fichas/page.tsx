@@ -96,7 +96,7 @@ export default async function HistoricoPage(props: PageProps<"/fichas">) {
       <div className="cartao">
         {lista.length === 0 ? (
           <p className="mudo">
-            Nenhuma ficha encontrada. <Link href="/nova">Iniciar uma nova FVS</Link>.
+            Nenhuma ficha encontrada. <Link href="/">Iniciar uma nova FVS</Link>.
           </p>
         ) : (
           <div className="tabela-wrap">

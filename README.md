@@ -12,8 +12,9 @@ fichas de referência.
 
 ## Funcionalidades
 
-- **Nova FVS por conversa** (`/nova` → `/conversa/[id]`): identificação do serviço, apartamento e
-  responsável; perguntas sobre os critérios pendentes; resumo do que foi registrado e do que **não**
+- **Nova FVS por conversa** — o chat é a página inicial (`/`), sem formulário: a IA pergunta o
+  serviço, o apartamento e o responsável que não forem informados (a conversa é gravada na
+  primeira mensagem e passa a ter endereço próprio, `/conversa/[id]`); perguntas sobre os critérios pendentes; resumo do que foi registrado e do que **não**
   foi registrado; progresso da ficha.
 - **Áudio**: gravação no navegador (até 3 min, 32 kbps), transcrição em pt-BR no servidor, texto transcrito
   editável antes do envio.
@@ -25,7 +26,7 @@ fichas de referência.
   código de edição, registra histórico de alterações e guarda versões (snapshot) da ficha.
 - **Uma ficha por apartamento × serviço** (restrição no banco; retomar a conversa reabre a mesma
   ficha).
-- **Dashboard** (`/`): indicadores, situação de execução (Não iniciado / Em andamento / Finalizado),
+- **Dashboard** (`/painel`): indicadores, situação de execução (Não iniciado / Em andamento / Finalizado),
   resultado das finalizadas (reprovação prevalece), gráficos e tabela apartamento × serviço, filtros.
 - **Histórico e pesquisa** (`/fichas`), **Apartamentos**, **Serviços e critérios**.
 - **PDF A4** de cada ficha e **relatórios consolidados** por obra, torre, pavimento, apartamento e

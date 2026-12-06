@@ -5,8 +5,8 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 
 const ITENS = [
-  { href: "/", rotulo: "Dashboard", icone: "▦" },
-  { href: "/nova", rotulo: "Nova FVS", icone: "＋" },
+  { href: "/", rotulo: "Nova FVS (chat)", icone: "＋" },
+  { href: "/painel", rotulo: "Dashboard", icone: "▦" },
   { href: "/fichas", rotulo: "Histórico de fichas", icone: "☰" },
   { href: "/apartamentos", rotulo: "Apartamentos", icone: "⌂" },
   { href: "/servicos", rotulo: "Serviços e critérios", icone: "✓" },
@@ -17,7 +17,7 @@ const ITENS = [
 export function MenuLateral() {
   const path = usePathname();
   const [aberto, setAberto] = useState(false);
-  const ativo = (href: string) => (href === "/" ? path === "/" : path.startsWith(href) || (href === "/nova" && path.startsWith("/conversa")));
+  const ativo = (href: string) => (href === "/" ? path === "/" || path.startsWith("/conversa") : path.startsWith(href));
   return (
     <>
       <div className="topo-movel">

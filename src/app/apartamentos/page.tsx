@@ -45,7 +45,7 @@ export default async function ApartamentosPage() {
                               {u.servico.codigo.split(" ")[0]}
                             </span>
                             <Link
-                              href={u.ficha ? `/fichas/${u.ficha.id}` : `/nova?servico=${u.servico.id}&apartamento=${u.apartamento.id}`}
+                              href={u.ficha ? `/fichas/${u.ficha.id}` : `/?servico=${u.servico.id}&apartamento=${u.apartamento.id}`}
                               title={`${u.servico.codigo} — ${u.servico.descricao}`}
                             >
                               <SeloSituacao situacao={u.situacao} resultado={u.resultado} />

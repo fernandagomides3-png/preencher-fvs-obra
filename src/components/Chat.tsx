@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { lerResposta } from "@/lib/resposta";
 import type { EstadoDTO } from "@/server/serializar";
 import { SeloStatus } from "./Selos";
+import { CHAVE_RESPONSAVEL, gravarArmazenado } from "./useArmazenado";
 
 type Gravacao =
   | { fase: "ociosa" }
@@ -49,8 +50,43 @@ function hora(d: string | Date) {
   return new Date(d).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 }
 
-export function Chat({ inicial, iaAtiva, audioAtivo }: { inicial: EstadoDTO; iaAtiva: boolean; audioAtivo: boolean }) {
+type PreSelecao = { servicoId: number | null; apartamentoId: number | null };
+
+export function Chat({
+  inicial,
+  iaAtiva,
+  audioAtivo,
+  preSelecao,
+}: {
+  inicial: EstadoDTO;
+  iaAtiva: boolean;
+  audioAtivo: boolean;
+  /** Página inicial: a conversa ainda não existe e é criada na primeira mensagem. */
+  preSelecao?: PreSelecao;
+}) {
   const [estado, setEstado] = useState<EstadoDTO>(inicial);
+  const conversaId = useRef<string | null>(inicial.id || null);
+
+  /** Cria a conversa no banco na primeira interação e passa a URL para /conversa/<id>. */
+  async function garantirConversa(): Promise<string> {
+    if (conversaId.current) return conversaId.current;
+    const res = await fetch("/api/conversas", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(preSelecao ?? {}),
+    });
+    const data = await lerResposta(res);
+    if (!res.ok || !data.id) throw new Error(data.erro ?? "Não foi possível iniciar a conversa.");
+    conversaId.current = data.id as string;
+    // Recarregar a página ou compartilhar o link reabre esta mesma conversa.
+    window.history.replaceState(null, "", `/conversa/${data.id}`);
+    return data.id as string;
+  }
+
+  // Guarda o nome do responsável identificado para pré-preencher revisões e edições de fichas.
+  useEffect(() => {
+    if (estado.responsavel) gravarArmazenado(CHAVE_RESPONSAVEL, estado.responsavel);
+  }, [estado.responsavel]);
   const [texto, setTexto] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [pendenteUsuario, setPendenteUsuario] = useState<string | null>(null);
@@ -174,7 +210,8 @@ export function Chat({ inicial, iaAtiva, audioAtivo }: { inicial: EstadoDTO; iaA
     setErro(null);
     setPendenteUsuario(msg);
     try {
-      const res = await fetch(`/api/conversas/${estado.id}/mensagens`, {
+      const id = await garantirConversa();
+      const res = await fetch(`/api/conversas/${id}/mensagens`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ texto: msg, origem, audioId: audioId ?? null }),
@@ -187,10 +224,11 @@ export function Chat({ inicial, iaAtiva, audioAtivo }: { inicial: EstadoDTO; iaA
     } catch (err) {
       setErro((err as Error).message);
       // Recarrega o estado real (a mensagem pode ter sido registrada).
-      fetch(`/api/conversas/${estado.id}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => d && setEstado(d))
-        .catch(() => {});
+      if (conversaId.current)
+        fetch(`/api/conversas/${conversaId.current}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => d && setEstado(d))
+          .catch(() => {});
     } finally {
       setPendenteUsuario(null);
       setEnviando(false);
@@ -252,7 +290,8 @@ export function Chat({ inicial, iaAtiva, audioAtivo }: { inicial: EstadoDTO; iaA
     try {
       const fd = new FormData();
       fd.append("audio", blob, "gravacao");
-      const res = await fetch(`/api/conversas/${estado.id}/audio`, { method: "POST", body: fd });
+      const id = await garantirConversa();
+      const res = await fetch(`/api/conversas/${id}/audio`, { method: "POST", body: fd });
       const data = await lerResposta(res);
       if (!res.ok) throw new Error(data.erro ?? "Falha na transcrição.");
       setGrav({ fase: "revisando", audioId: data.audioId, texto: data.texto });
@@ -293,11 +332,18 @@ export function Chat({ inicial, iaAtiva, audioAtivo }: { inicial: EstadoDTO; iaA
               </>
             )}
           </div>
-          {ficha && (
-            <Link className="btn pequeno" href={`/fichas/${ficha.id}`}>
-              {finalizada ? "Ver ficha" : "Revisar ficha"}
-            </Link>
-          )}
+          <div className="acoes-linha">
+            {ficha && (
+              <Link className="btn pequeno" href={`/fichas/${ficha.id}`}>
+                {finalizada ? "Ver ficha" : "Revisar ficha"}
+              </Link>
+            )}
+            {estado.mensagens.length > 1 && (
+              <Link className="btn pequeno" href="/" title="Começar outra inspeção">
+                ＋ Nova FVS
+              </Link>
+            )}
+          </div>
         </div>
 
         <div className="mensagens" aria-live="polite">
@@ -385,7 +431,14 @@ export function Chat({ inicial, iaAtiva, audioAtivo }: { inicial: EstadoDTO; iaA
             ) : (
               <textarea
                 aria-label="Mensagem"
-                placeholder={finalizada ? "Ficha encerrada" : "Descreva a inspeção…"}
+                placeholder={
+                  finalizada
+                    ? "Ficha encerrada"
+                    : ficha
+                      ? "Descreva a inspeção…"
+                      : "Ex.: revestimento, apartamento 302, sou a Fernanda"
+                }
+                autoFocus
                 value={texto}
                 rows={2}
                 maxLength={4000}
