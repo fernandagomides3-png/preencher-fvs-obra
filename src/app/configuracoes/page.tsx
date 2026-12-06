@@ -55,7 +55,11 @@ export default async function ConfiguracoesPage() {
               <Item
                 ok={transcricaoConfigurada()}
                 rotulo="Transcrição de áudio (pt-BR)"
-                detalhe={`OpenAI · modelo ${process.env.TRANSCRIPTION_MODEL || "gpt-4o-transcribe"}`}
+                detalhe={
+                  transcricaoConfigurada()
+                    ? `OpenAI · modelo ${process.env.TRANSCRIPTION_MODEL || "gpt-4o-transcribe"}`
+                    : "Sem OPENAI_API_KEY: o áudio usa o reconhecimento de voz do navegador (Chrome, Edge ou Safari)"
+                }
               />
               <Item ok={edicaoProtegida()} rotulo="Proteção da edição de fichas encerradas" detalhe="EDIT_ACCESS_CODE ou ADMIN_TOKEN" />
               <Item ok={Boolean(process.env.ADMIN_TOKEN)} rotulo="Funções administrativas" detalhe="ADMIN_TOKEN" />
@@ -67,7 +71,9 @@ export default async function ConfiguracoesPage() {
         <h2>Privacidade (LGPD)</h2>
         <ul className="suave" style={{ margin: 0, paddingLeft: 18 }}>
           <li>
-            Áudios são enviados ao serviço de transcrição e{" "}
+            {transcricaoConfigurada()
+              ? "Áudios são enviados ao serviço de transcrição e "
+              : "Sem transcrição no servidor, a fala é convertida em texto pelo próprio navegador (que pode usar o serviço do fabricante) e o áudio não chega ao FVSBot. Quando a transcrição do servidor está ativa, os áudios são enviados a ela e "}
             {process.env.STORE_AUDIO === "true"
               ? `ficam armazenados por ${Number(process.env.AUDIO_RETENTION_DAYS) || 30} dias, sendo apagados em seguida.`
               : "não são armazenados: apenas o texto transcrito fica registrado."}

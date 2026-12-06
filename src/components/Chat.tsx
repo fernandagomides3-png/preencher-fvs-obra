@@ -10,7 +10,29 @@ type Gravacao =
   | { fase: "ociosa" }
   | { fase: "gravando" }
   | { fase: "transcrevendo" }
-  | { fase: "revisando"; audioId: string; texto: string };
+  | { fase: "revisando"; audioId: string | null; texto: string };
+
+// Reconhecimento de voz do navegador (Web Speech API) — tipos mínimos, pois não fazem parte do lib.dom.
+type ResultadoFala = { isFinal: boolean; 0: { transcript: string } };
+type EventoFala = { resultIndex: number; results: { length: number; [i: number]: ResultadoFala } };
+type Reconhecedor = {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((e: EventoFala) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+  abort(): void;
+};
+type ConstrutorReconhecedor = new () => Reconhecedor;
+
+function reconhecedorDoNavegador(): ConstrutorReconhecedor | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as { SpeechRecognition?: ConstrutorReconhecedor; webkitSpeechRecognition?: ConstrutorReconhecedor };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
 
 const MAX_SEGUNDOS = 180;
 // Voz comprimida a 32 kbps: 3 min ≈ 0,7 MB, bem abaixo do limite de 4,5 MB por requisição da Vercel.
@@ -38,6 +60,18 @@ export function Chat({ inicial, iaAtiva, audioAtivo }: { inicial: EstadoDTO; iaA
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
   const fim = useRef<HTMLDivElement>(null);
+  // Modo navegador: usado quando o servidor não tem transcrição configurada.
+  const reconhecedor = useRef<Reconhecedor | null>(null);
+  const falaFinal = useRef("");
+  const ouvindo = useRef(false);
+  const [falaParcial, setFalaParcial] = useState("");
+  // Detectado só no cliente (após a hidratação), para não divergir do HTML do servidor.
+  const [vozNavegador, setVozNavegador] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setVozNavegador(Boolean(reconhecedorDoNavegador())), 0);
+    return () => clearTimeout(t);
+  }, []);
+  const modoAudio: "servidor" | "navegador" | null = audioAtivo ? "servidor" : vozNavegador ? "navegador" : null;
 
   useEffect(() => {
     fim.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -50,10 +84,88 @@ export function Chat({ inicial, iaAtiva, audioAtivo }: { inicial: EstadoDTO; iaA
     const t = setInterval(() => {
       const s = Math.floor((Date.now() - inicio) / 1000);
       setSegundos(s);
-      if (s >= MAX_SEGUNDOS && recorder.current?.state === "recording") recorder.current.stop();
+      if (s >= MAX_SEGUNDOS) {
+        if (recorder.current?.state === "recording") recorder.current.stop();
+        if (ouvindo.current) encerrarFala();
+      }
     }, 250);
     return () => clearInterval(t);
   }, [gravando]);
+
+  // Libera o microfone se a página for fechada no meio da fala.
+  useEffect(() => () => reconhecedor.current?.abort(), []);
+
+  function iniciarFala() {
+    const Ctor = reconhecedorDoNavegador();
+    if (!Ctor) return;
+    setErro(null);
+    falaFinal.current = "";
+    setFalaParcial("");
+    const rec = new Ctor();
+    rec.lang = "pt-BR";
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.onresult = (e) => {
+      let parcial = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) falaFinal.current += r[0].transcript.trim() + " ";
+        else parcial += r[0].transcript;
+      }
+      setFalaParcial((falaFinal.current + parcial).trim());
+    };
+    rec.onerror = (e) => {
+      if (e.error === "no-speech" || e.error === "aborted") return;
+      ouvindo.current = false;
+      setErro(
+        e.error === "not-allowed" || e.error === "service-not-allowed"
+          ? "Permissão de microfone negada. Libere o microfone nas configurações do navegador para gravar."
+          : e.error === "network"
+            ? "O reconhecimento de voz do navegador precisa de internet. Verifique a conexão e tente novamente."
+            : e.error === "language-not-supported"
+              ? "Este navegador não reconhece fala em português. Use o Chrome ou o Edge."
+              : "Falha no reconhecimento de voz do navegador.",
+      );
+    };
+    rec.onend = () => {
+      // O navegador encerra sozinho após pausas longas; retoma enquanto o usuário não clicar em Parar.
+      if (ouvindo.current) {
+        try {
+          rec.start();
+          return;
+        } catch {
+          /* segue para a revisão */
+        }
+      }
+      ouvindo.current = false;
+      reconhecedor.current = null;
+      const textoFinal = (falaFinal.current || "").trim();
+      setFalaParcial("");
+      if (!textoFinal) {
+        setErro((atual) => atual ?? "Nenhuma fala reconhecida. Fale mais perto do microfone e tente novamente.");
+        setGrav({ fase: "ociosa" });
+      } else {
+        setGrav({ fase: "revisando", audioId: null, texto: textoFinal });
+      }
+    };
+    reconhecedor.current = rec;
+    ouvindo.current = true;
+    try {
+      rec.start();
+    } catch {
+      ouvindo.current = false;
+      setErro("Não foi possível iniciar o reconhecimento de voz.");
+      return;
+    }
+    setSegundos(0);
+    setGrav({ fase: "gravando" });
+  }
+
+  function encerrarFala() {
+    ouvindo.current = false;
+    setGrav({ fase: "transcrevendo" });
+    reconhecedor.current?.stop();
+  }
 
   async function enviar(conteudo: string, origem: "texto" | "audio", audioId?: string) {
     const msg = conteudo.trim();
@@ -86,6 +198,7 @@ export function Chat({ inicial, iaAtiva, audioAtivo }: { inicial: EstadoDTO; iaA
   }
 
   async function iniciarGravacao() {
+    if (modoAudio === "navegador") return iniciarFala();
     setErro(null);
     if (!navigator.mediaDevices?.getUserMedia) {
       setErro("Este navegador não permite gravação de áudio. Use um navegador atualizado (Chrome, Edge, Safari ou Firefox) em conexão HTTPS.");
@@ -119,6 +232,7 @@ export function Chat({ inicial, iaAtiva, audioAtivo }: { inicial: EstadoDTO; iaA
   }
 
   function pararGravacao() {
+    if (ouvindo.current) return encerrarFala();
     if (recorder.current?.state === "recording") recorder.current.stop();
     setGrav({ fase: "transcrevendo" });
   }
@@ -233,7 +347,12 @@ export function Chat({ inicial, iaAtiva, audioAtivo }: { inicial: EstadoDTO; iaA
               maxLength={4000}
             />
             <div className="acoes-linha" style={{ marginTop: 8 }}>
-              <button className="btn primario" type="button" disabled={enviando || !grav.texto.trim()} onClick={() => enviar(grav.texto, "audio", grav.audioId)}>
+              <button
+                className="btn primario"
+                type="button"
+                disabled={enviando || !grav.texto.trim()}
+                onClick={() => enviar(grav.texto, "audio", grav.audioId ?? undefined)}
+              >
                 Enviar transcrição
               </button>
               <button className="btn" type="button" disabled={enviando} onClick={() => setGrav({ fase: "ociosa" })}>
@@ -253,6 +372,11 @@ export function Chat({ inicial, iaAtiva, audioAtivo }: { inicial: EstadoDTO; iaA
               <div style={{ flex: 1, alignSelf: "center" }}>
                 Gravando… {String(Math.floor(segundos / 60)).padStart(1, "0")}:{String(segundos % 60).padStart(2, "0")}{" "}
                 <span className="mudo">(máx. 3 min)</span>
+                {modoAudio === "navegador" && (
+                  <div className="suave" style={{ marginTop: 4 }}>
+                    {falaParcial || "Pode falar — o texto aparece aqui enquanto você fala."}
+                  </div>
+                )}
               </div>
             ) : grav.fase === "transcrevendo" ? (
               <div style={{ flex: 1, alignSelf: "center" }} className="suave">
@@ -284,8 +408,14 @@ export function Chat({ inicial, iaAtiva, audioAtivo }: { inicial: EstadoDTO; iaA
                 className="btn"
                 type="button"
                 onClick={iniciarGravacao}
-                disabled={bloqueado || !audioAtivo}
-                title={audioAtivo ? "Gravar áudio" : "Transcrição não configurada no servidor"}
+                disabled={bloqueado || !modoAudio}
+                title={
+                  modoAudio === "servidor"
+                    ? "Gravar áudio"
+                    : modoAudio === "navegador"
+                      ? "Gravar áudio (reconhecimento de voz do navegador)"
+                      : "Este navegador não reconhece voz. Use o Chrome ou o Edge."
+                }
                 aria-label="Gravar áudio"
               >
                 🎤
@@ -383,7 +513,9 @@ export function Chat({ inicial, iaAtiva, audioAtivo }: { inicial: EstadoDTO; iaA
           </div>
         )}
         <p className="mudo">
-          Áudios são enviados ao serviço de transcrição e, por padrão, não ficam armazenados — apenas o texto transcrito é guardado na ficha.
+          {modoAudio === "navegador"
+            ? "A fala é convertida em texto pelo reconhecimento de voz do próprio navegador (que pode usar o serviço do fabricante, como Google ou Microsoft). O áudio não chega ao FVSBot — apenas o texto conferido por você é guardado."
+            : "Áudios são enviados ao serviço de transcrição e, por padrão, não ficam armazenados — apenas o texto transcrito é guardado na ficha."}
         </p>
       </aside>
     </div>
