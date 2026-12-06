@@ -11,12 +11,53 @@ const state: State = (g.__fvsbotDb ??= {});
 
 const MIGRATIONS = path.join(process.cwd(), "drizzle");
 
-/** Chave fixa do bloqueio (pg_advisory_lock) que serializa migrações concorrentes. */
-const LOCK_MIGRACAO = 4_827_301;
-
 /** URL do PostgreSQL. POSTGRES_URL é a variável criada pelas integrações de banco da Vercel. */
 export function urlBanco(): string | undefined {
   return process.env.DATABASE_URL || process.env.POSTGRES_URL || undefined;
+}
+
+/**
+ * URL sem pooling, preferida para migrações (criadas pelas integrações Neon/Supabase da Vercel).
+ * Poolers em modo transação (PgBouncer) não são indicados para alterar o esquema.
+ */
+export function urlBancoDireta(): string | undefined {
+  return process.env.DATABASE_URL_UNPOOLED || process.env.POSTGRES_URL_NON_POOLING || urlBanco();
+}
+
+/** Mostra só host e banco da URL (nunca usuário/senha), para mensagens de diagnóstico. */
+export function descreverUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.hostname}${u.port ? ":" + u.port : ""}${u.pathname}`;
+  } catch {
+    return "(URL inválida)";
+  }
+}
+
+/**
+ * Configuração TLS. Os parâmetros sslmode/ssl da URL são removidos porque, no driver "pg", eles
+ * substituem a configuração abaixo (e sslmode=require passa a exigir certificado verificável).
+ * DATABASE_SSL: vazio/"true" = verifica o certificado (padrão); "no-verify" = TLS sem verificação;
+ * "false" = sem TLS (só Postgres local). Exceção: Supabase usa certificado de CA própria, não
+ * reconhecida pelo Node — com DATABASE_SSL vazio, usa TLS sem verificação para esses hosts.
+ */
+export function configConexao(url: string): { connectionString: string; ssl: undefined | { rejectUnauthorized: boolean } } {
+  let connectionString = url;
+  let host = "";
+  try {
+    const u = new URL(url);
+    host = u.hostname;
+    u.searchParams.delete("sslmode");
+    u.searchParams.delete("ssl");
+    connectionString = u.toString();
+  } catch {
+    /* URL em formato não padrão: usa como veio */
+  }
+  const modo = (process.env.DATABASE_SSL ?? "").trim().toLowerCase();
+  if (modo === "false") return { connectionString, ssl: undefined };
+  if (modo === "no-verify") return { connectionString, ssl: { rejectUnauthorized: false } };
+  if (modo === "" && /\.supabase\.(co|com)$/.test(host)) return { connectionString, ssl: { rejectUnauthorized: false } };
+  return { connectionString, ssl: { rejectUnauthorized: true } };
 }
 
 /**
@@ -50,18 +91,10 @@ async function connect(): Promise<DB> {
     const { Pool } = await import("pg");
     const { drizzle } = await import("drizzle-orm/node-postgres");
     const pool = new Pool({
-      connectionString: url,
+      ...configConexao(url),
       max: Number(process.env.DATABASE_POOL_MAX) || 5,
       idleTimeoutMillis: 5_000,
-      connectionTimeoutMillis: 10_000,
-      // Padrão: TLS com verificação do certificado. "no-verify" só para provedores com
-      // certificado próprio não reconhecido; "false" só para Postgres local sem TLS.
-      ssl:
-        process.env.DATABASE_SSL === "false"
-          ? undefined
-          : process.env.DATABASE_SSL === "no-verify"
-            ? { rejectUnauthorized: false }
-            : { rejectUnauthorized: true },
+      connectionTimeoutMillis: 15_000,
     });
     if (process.env.VERCEL) {
       // Fluid compute: fecha conexões ociosas antes de a instância ser suspensa.
@@ -71,16 +104,9 @@ async function connect(): Promise<DB> {
     const db = drizzle({ client: pool, schema });
     if (autoMigrate) {
       const { migrate } = await import("drizzle-orm/node-postgres/migrator");
-      // Instâncias iniciando ao mesmo tempo esperam umas às outras em vez de migrar em paralelo.
-      const trava = await pool.connect();
-      try {
-        await trava.query("SELECT pg_advisory_lock($1)", [LOCK_MIGRACAO]);
-        await migrate(db, { migrationsFolder: MIGRATIONS });
-        await seedDatabase(db);
-      } finally {
-        await trava.query("SELECT pg_advisory_unlock($1)", [LOCK_MIGRACAO]).catch(() => {});
-        trava.release();
-      }
+      // Cada migração roda em transação e a carga inicial é idempotente (restrições únicas).
+      await migrate(db, { migrationsFolder: MIGRATIONS });
+      await seedDatabase(db);
     }
     return db;
   }

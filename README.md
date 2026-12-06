@@ -117,9 +117,12 @@ A configuração já está no repositório:
 
 - [`vercel.json`](vercel.json): framework Next.js, comando de build `npm run vercel-build` e
   Fluid compute ligado (necessário para o tempo máximo de 300 s da rota de mensagens).
-- `npm run vercel-build` = `db:setup` (aplica migrações e carga inicial, idempotente e protegido
-  contra execuções simultâneas) **e depois** `next build`. Se o banco não estiver configurado, o
-  build falha com uma mensagem clara, em vez de publicar um site quebrado.
+- `npm run vercel-build` = `db:setup` (aplica migrações e carga inicial, idempotente, pela
+  conexão sem pooling quando existir) **e depois** `next build`.
+  - Sem banco configurado: o build segue com um **aviso** no log; o site mostra uma página
+    explicando que falta o banco até você configurá-lo e fazer *Redeploy*.
+  - Com banco configurado, mas inacessível: o build **falha** e o log mostra a causa provável
+    em português (endereço, senha, certificado, permissão...), em linhas iniciadas por `[db:setup]`.
 
 ### Passo a passo
 
@@ -138,6 +141,8 @@ A configuração já está no repositório:
 3. **Deploy** — com o repositório já conectado, cada push na branch `main` publica em produção;
    outras branches e pull requests geram deploys de *preview*. Alterou uma variável? Faça
    *Redeploy* para que ela passe a valer.
+   Se o build falhar, abra o deploy na Vercel → **Build Logs** e procure as linhas `[db:setup]`
+   (problema no banco) ou o primeiro `Error` / `Type error` (problema no build do Next.js).
 4. **Conferência** — abra `https://<seu-domínio>/api/saude`. Deve responder
    `{"banco":true,"bancoExterno":true,"ia":true,"transcricao":true}`. Depois confira a página
    **Configurações** do sistema.
